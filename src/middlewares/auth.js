@@ -42,6 +42,28 @@ function optionalAuth(req, _res, next) {
   next();
 }
 
+// Híbrido entre os dois: convidado (SEM token) segue como anônimo; mas um token
+// PRESENTE precisa ser válido — se expirou/é inválido, devolve 401 em vez de
+// degradar silenciosamente pra anônimo. Usado em rotas que aceitam convidado
+// mas, quando há sessão, têm expectativa de persistência (ex.: fases — sob
+// optionalAuth puro, um token expirado faria o jogador perder XP/estrelas sem
+// aviso, achando que ainda está logado). O 401 faz o apiClient limpar o token
+// e pedir novo login, igual ao requireAuth.
+function guestOrValidAuth(req, res, next) {
+  const token = extractToken(req);
+  if (!token) return next(); // convidado genuíno
+  try {
+    req.user = verifyToken(token);
+    return next();
+  } catch (err) {
+    const reason = err.name === 'TokenExpiredError'
+      ? 'Sessão expirada.'
+      : 'Token inválido.';
+    return res.status(401).json({ error: reason });
+  }
+}
+
 module.exports = requireAuth;
 module.exports.requireAuth = requireAuth;
 module.exports.optionalAuth = optionalAuth;
+module.exports.guestOrValidAuth = guestOrValidAuth;

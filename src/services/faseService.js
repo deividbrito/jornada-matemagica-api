@@ -31,7 +31,12 @@ function _faseRowToDto(row) {
 
 async function listForJogador(idJogador, campanha) {
   const [fases] = await faseModel.listByCampanha(campanha);
-  const [progRows] = await faseModel.getProgressoByJogador(idJogador);
+  // Convidado (idJogador null): sem progresso persistido. Statuses derivam só
+  // do pré-requisito (1ª fase 'disponivel', demais 'bloqueada'); a ordem real
+  // da narrativa é garantida client-side (storyFlags + salas seladas).
+  const progRows = idJogador != null
+    ? (await faseModel.getProgressoByJogador(idJogador))[0]
+    : [];
   const progByFase = new Map(progRows.map((r) => [r.id_fase, r]));
 
   // Set de códigos concluídos pra resolver pré-requisitos.
@@ -96,8 +101,12 @@ async function concluir(idJogador, codigo, resultado) {
   }
   const fase = fases[0];
 
+  const isGuest = idJogador == null;
+
   // Valida pré-requisito (rejeita conclusão de fase bloqueada).
-  if (fase.pre_requisito_codigo) {
+  // Convidado não tem progresso persistido — a ordem é garantida client-side
+  // (storyFlags + salas seladas), então a checagem de DB não se aplica.
+  if (!isGuest && fase.pre_requisito_codigo) {
     const [preReq] = await faseModel.findByCodigo(fase.pre_requisito_codigo);
     if (preReq.length) {
       const [progPre] = await faseModel.getProgressoByFase(idJogador, preReq[0].id);
@@ -121,6 +130,24 @@ async function concluir(idJogador, codigo, resultado) {
         semBuffs: !!resultado.semBuffs,
       })
     : 0;
+
+  // Convidado: devolve o resultado pedagógico (aprovação + estrelas) mas NÃO
+  // persiste progresso nem credita XP — consistente com o modo arcade.
+  // primeiraConclusao = aprovou faz o popup mostrar "Fase Concluída!" na
+  // vitória (sem linha de XP, já que xpReward é 0) e "Tente Novamente" na falha.
+  if (isGuest) {
+    return {
+      aprovou,
+      primeiraConclusao: aprovou,
+      estrelas,
+      acertos,
+      totalQuestoes,
+      score,
+      xpReward: 0,
+      rank: null,
+      medalha: null,
+    };
+  }
 
   // Primeiro acesso a esta fase pelo jogador conclui (se aprovou).
   const [progAntes] = await faseModel.getProgressoByFase(idJogador, fase.id);
