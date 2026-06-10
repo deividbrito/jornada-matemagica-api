@@ -24,8 +24,8 @@ async function _fetchPool({ idAssunto, dificuldade, campanha }) {
 
 /**
  * Busca um quiz aleatório respeitando filtros e aplicando fallbacks:
- *   1. Filtros completos vazios → relaxa dificuldade
- *   2. Ainda vazio → relaxa campanha
+ *   1. Pool vazio com filtro de dificuldade → relaxa dificuldade
+ *   2. Ainda vazio (com assunto) → relaxa campanha
  *   3. Vazio → null
  *
  * @param {{ idAssunto?, dificuldade?, campanha?, fiftyFifty? }} opts
@@ -34,8 +34,10 @@ async function _fetchPool({ idAssunto, dificuldade, campanha }) {
 async function getRandom({ idAssunto, dificuldade, campanha, fiftyFifty }) {
   let rows = await _fetchPool({ idAssunto, dificuldade, campanha });
 
-  // Fallback 1: pediu assunto+dificuldade mas pool vazio → relaxa dificuldade.
-  if ((!rows || rows.length === 0) && idAssunto && dificuldade) {
+  // Fallback 1: pool vazio com filtro de dificuldade → relaxa dificuldade.
+  // Vale também sem idAssunto (ex.: campanha "medio" só tem nível 2 —
+  // pedir dificuldade=1 não deve terminar em 404).
+  if ((!rows || rows.length === 0) && dificuldade) {
     rows = await _fetchPool({ idAssunto, campanha });
   }
   // Fallback 2: ainda vazio → relaxa campanha.
