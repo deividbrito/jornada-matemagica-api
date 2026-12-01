@@ -28,6 +28,16 @@ const quizRandomLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Explicação por IA: cada cache miss é uma chamada paga ao LLM. Um jogador
+// erra no máximo algumas questões por minuto; 20 sobra para o uso real.
+const explicacaoLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitas explicações pedidas. Tente novamente em instantes.' },
+});
+
 const apiGeneralLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 300,
@@ -36,6 +46,7 @@ const apiGeneralLimiter = rateLimit({
   skip: (req) =>
     req.path === '/auth/login' ||
     req.path === '/quizzes/random' ||
+    req.path === '/historico/explicacao' ||
     (req.path === '/jogadores' && req.method === 'POST'),
 });
 
@@ -43,5 +54,6 @@ module.exports = {
   authLoginLimiter,
   registerLimiter,
   quizRandomLimiter,
+  explicacaoLimiter,
   apiGeneralLimiter,
 };

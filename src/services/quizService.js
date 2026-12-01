@@ -5,48 +5,43 @@
 
 const quizModel = require('../models/quizModel');
 
-async function _fetchPool({ idAssunto, dificuldade, campanha }) {
-  if (idAssunto && dificuldade) {
-    const [rows] = await quizModel.getByAssuntoAndDificuldade(idAssunto, dificuldade, campanha);
-    return rows;
-  }
-  if (idAssunto) {
-    const [rows] = await quizModel.getByAssunto(idAssunto, campanha);
-    return rows;
-  }
-  if (dificuldade) {
-    const [rows] = await quizModel.getByDificuldade(dificuldade, campanha);
-    return rows;
-  }
-  const [rows] = await quizModel.getAllByCampanha(campanha);
+async function _fetchPoolIds(filters) {
+  const [rows] = await quizModel.getPoolIds(filters);
   return rows;
 }
 
 /**
  * Busca um quiz aleatório respeitando filtros e aplicando fallbacks:
  *   1. Pool vazio com filtro de dificuldade → relaxa dificuldade
- *   2. Ainda vazio (com assunto) → relaxa campanha
+ *   2. Ainda vazio (com assunto, sem área) → relaxa campanha
  *   3. Vazio → null
  *
- * @param {{ idAssunto?, dificuldade?, campanha?, fiftyFifty? }} opts
+ * `area` (ENEM: um código ou lista de códigos) NUNCA é relaxada: se o
+ * jogador escolheu "Matemática", uma questão de outra área seria um resultado
+ * errado, não um fallback válido. Sem questão na(s) área(s) → null (404).
+ *
+ * @param {{ idAssunto?, dificuldade?, campanha?, area?, fiftyFifty? }} opts
  * @returns {Promise<object|null>} DTO pronto para resposta HTTP, ou null se vazio.
  */
-async function getRandom({ idAssunto, dificuldade, campanha, fiftyFifty }) {
-  let rows = await _fetchPool({ idAssunto, dificuldade, campanha });
+async function getRandom({ idAssunto, dificuldade, campanha, area, fiftyFifty }) {
+  let rows = await _fetchPoolIds({ idAssunto, dificuldade, campanha, area });
 
   // Fallback 1: pool vazio com filtro de dificuldade → relaxa dificuldade.
   // Vale também sem idAssunto (ex.: campanha "medio" só tem nível 2 —
   // pedir dificuldade=1 não deve terminar em 404).
   if ((!rows || rows.length === 0) && dificuldade) {
-    rows = await _fetchPool({ idAssunto, campanha });
+    rows = await _fetchPoolIds({ idAssunto, campanha, area });
   }
-  // Fallback 2: ainda vazio → relaxa campanha.
-  if ((!rows || rows.length === 0) && idAssunto && campanha) {
-    rows = await _fetchPool({ idAssunto });
+  // Fallback 2: ainda vazio → relaxa campanha (nunca quando há filtro de área).
+  if ((!rows || rows.length === 0) && idAssunto && campanha && !area) {
+    rows = await _fetchPoolIds({ idAssunto });
   }
   if (!rows || rows.length === 0) return null;
 
-  const quiz = rows[Math.floor(Math.random() * rows.length)];
+  const { id: sorteadoId } = rows[Math.floor(Math.random() * rows.length)];
+  const [quizRows] = await quizModel.getPlayableById(sorteadoId);
+  if (!quizRows.length) return null; // desativada entre o sorteio e a leitura
+  const quiz = quizRows[0];
   const [alternativas] = await quizModel.getAlternativesByQuizId(quiz.id);
   const embaralhadas = alternativas.slice().sort(() => Math.random() - 0.5);
 
@@ -73,6 +68,8 @@ async function getRandom({ idAssunto, dificuldade, campanha, fiftyFifty }) {
     id: quiz.id,
     pergunta: quiz.pergunta,
     dificuldade: quiz.dificuldade,
+    area: quiz.area || null,          // código da área ENEM (QuizGame.AREA_LABELS)
+    enem_ano: quiz.enem_ano || null,  // ano da prova, para a etiqueta da questão
     files: files || [],
     options: embaralhadas.map((alt) => ({
       id: alt.id,

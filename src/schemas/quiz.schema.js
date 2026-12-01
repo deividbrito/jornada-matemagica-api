@@ -3,10 +3,19 @@ const { z } = require('zod');
 
 // Querystring de /api/quizzes/random — todos opcionais. Coerções convertem
 // "1" → 1 quando aplicável e aceitam o subset de campanhas conhecidas.
+// Códigos de area_conhecimento (iguais ao `discipline` da API enem.dev).
+const AREAS_ENEM = ['linguagens', 'ciencias-humanas', 'ciencias-natureza', 'matematica'];
+
 const randomQuery = z.object({
   id_assunto: z.coerce.number().int().positive().optional(),
   dificuldade: z.enum(['1', '2', '3']).optional(),
   campanha: z.enum(['fundamental', 'medio']).optional(),
+  // Uma ou mais áreas separadas por vírgula ("matematica,linguagens") →
+  // lista sem repetição. Um valor só continua válido ("matematica").
+  area: z.string()
+    .transform((s) => [...new Set(s.split(',').map((a) => a.trim()).filter(Boolean))])
+    .pipe(z.array(z.enum(AREAS_ENEM)).min(1))
+    .optional(),
   fiftyFifty: z.enum(['true', 'false']).optional(),
 });
 

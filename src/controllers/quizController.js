@@ -30,6 +30,7 @@ exports.getRandom = async (req, res, next) => {
       idAssunto: req.query.id_assunto,
       dificuldade: req.query.dificuldade,
       campanha: req.query.campanha,
+      area: req.query.area,
       fiftyFifty: req.query.fiftyFifty === 'true',
     });
     if (!data) return res.status(404).json({ error: 'Nenhuma pergunta encontrada.' });

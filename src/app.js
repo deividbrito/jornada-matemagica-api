@@ -12,6 +12,7 @@ const {
   authLoginLimiter,
   registerLimiter,
   quizRandomLimiter,
+  explicacaoLimiter,
   apiGeneralLimiter,
 } = require('./middlewares/rateLimit');
 const { notFoundHandler, errorHandler } = require('./middlewares/errorHandler');
@@ -54,6 +55,7 @@ app.use('/api/jogadores', (req, res, next) => {
   return next();
 });
 app.use('/api/quizzes/random', quizRandomLimiter);
+app.use('/api/historico/explicacao', explicacaoLimiter);
 app.use('/api', apiGeneralLimiter);
 
 // Rotas

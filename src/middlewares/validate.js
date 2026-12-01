@@ -20,7 +20,17 @@ function validate(schema, source = 'body') {
         })),
       });
     }
-    req[source] = result.data;
+    if (source === 'query') {
+      // Express 5: req.query é um getter (somente leitura) e a atribuição
+      // direta é ignorada em silêncio — coerções e transformações (ex.: a
+      // lista de áreas) não chegariam ao controller. Sombreia com uma
+      // propriedade própria no objeto da requisição.
+      Object.defineProperty(req, 'query', {
+        value: result.data, writable: true, enumerable: true, configurable: true,
+      });
+    } else {
+      req[source] = result.data;
+    }
     next();
   };
 }

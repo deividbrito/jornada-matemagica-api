@@ -2,6 +2,8 @@
 const historicoModel = require('../models/historicoModel');
 const quizModel = require('../models/quizModel');
 const xpService = require('../services/xpService');
+const explicacaoService = require('../services/explicacaoService');
+const llmClient = require('../services/llmClient');
 
 // POST /api/historico/responder
 // Rota é semi-pública (optionalAuth). Com JWT:
@@ -89,5 +91,34 @@ exports.submitAnswer = async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+  }
+};
+
+// POST /api/historico/explicacao
+// Explicação pedagógica gerada por IA para um ERRO (questão + alternativa
+// marcada). Separada de /responder de propósito: o LLM pode levar segundos,
+// e o acerto/erro não deve esperar por ele — o cliente pede depois e mostra
+// quando chegar. Repetições vêm do cache (explicacao_ia) sem custo de API.
+//
+// 503 = IA indisponível (sem chave, timeout, falha da API): o cliente só
+// deixa de mostrar o bloco; o feedback padrão de /responder continua valendo.
+exports.explicarErro = async (req, res, next) => {
+  if (!llmClient.isConfigured()) {
+    return res.status(503).json({ error: 'Explicações por IA indisponíveis.' });
+  }
+  try {
+    const { id_quiz, id_alternativa_escolhida } = req.body;
+    const r = await explicacaoService.gerarExplicacaoPosErro({
+      idQuiz: id_quiz,
+      idAlternativaEscolhida: id_alternativa_escolhida,
+    });
+    // Só o texto: `r.contexto` traz o gabarito e nunca deve ir ao cliente.
+    res.json({ explicacao: r.texto, origem: r.origem });
+  } catch (err) {
+    if (err instanceof llmClient.LlmError) {
+      console.error(`[explicacao] LLM falhou (${err.type}):`, err.message);
+      return res.status(503).json({ error: 'Não foi possível gerar a explicação agora.' });
+    }
+    next(err); // 400/404/422 do serviço (err.status) ou erro de banco
   }
 };
