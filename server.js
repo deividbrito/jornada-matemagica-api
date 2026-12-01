@@ -4,9 +4,12 @@
 const env = require('./src/config/env');  // valida .env e aborta se inválido
 const app = require('./src/app');
 const db = require('./src/config/db');
+const llm = require('./src/services/llmClient');
 
 const server = app.listen(env.port, () => {
   console.log(`Servidor rodando na porta ${env.port} (${env.nodeEnv})`);
+  // Ordem dos provedores de IA (sem chaves), ex.: "Claude (...) → gratuito (...)".
+  console.log(`[llm] explicações por IA: ${llm.describe()}`);
 });
 
 // Encerramento limpo: o Railway manda SIGTERM a cada redeploy. Para de aceitar

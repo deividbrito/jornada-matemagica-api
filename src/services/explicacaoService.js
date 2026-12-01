@@ -83,15 +83,18 @@ async function explicarContexto(ctx, escolhidaId, opts = {}) {
   if (opts.dryRun) return { dryRun: true, prompt };
 
   const t0 = Date.now();
+  // Um prazo só para as duas chamadas possíveis (com e sem imagens).
+  const deadline = Date.now() + env.llm.totalTimeoutMs;
+  const chamar = (p) => llm.complete({ system: p.system, content: p.content, deadline, only: opts.only });
   let resp;
   try {
-    resp = await llm.complete({ system: prompt.system, content: prompt.content });
+    resp = await chamar(prompt);
   } catch (err) {
     // Imagem inacessível/ inválida para a API (ex.: link quebrado) → 1 nova tentativa sem imagens.
     if (err instanceof llm.LlmError && err.type === 'invalid_request' && prompt.meta.imagens > 0) {
       console.warn('[explicacao] API recusou as imagens; tentando novamente sem elas.');
       prompt = montarPrompt(ctx, escolhidaId, { incluirImagens: false });
-      resp = await llm.complete({ system: prompt.system, content: prompt.content });
+      resp = await chamar(prompt);
     } else {
       throw err;
     }
@@ -104,6 +107,7 @@ async function explicarContexto(ctx, escolhidaId, opts = {}) {
     texto,
     origem: 'llm',
     modelo: resp.model,
+    provedor: resp.provider, // 'claude' | 'gratuito'
     promptVersao: PROMPT_VERSAO,
     usage: resp.usage,
     tentativas: resp.attempts,
@@ -147,21 +151,11 @@ async function gerarExplicacaoPosErro({ idQuiz, idAlternativaEscolhida, usarCach
   const chave = { idQuiz, idAlternativa: escolhida.id, promptVersao: PROMPT_VERSAO };
   let cacheAtivo = usarCache && !dryRun;
 
+  let hit = null;
   if (cacheAtivo) {
     try {
-      const hit = await model().buscarCache(chave);
-      if (hit && hit.hash_contexto === hash) {
-        return {
-          texto: hit.texto,
-          origem: 'cache',
-          modelo: hit.modelo,
-          promptVersao: PROMPT_VERSAO,
-          usage: { inputTokens: hit.tokens_entrada, outputTokens: hit.tokens_saida },
-          imagensAnexadas: null,
-          latenciaMs: 0,
-          contexto: ctx,
-        };
-      }
+      const h = await model().buscarCache(chave);
+      if (h && h.hash_contexto === hash) hit = h;
     } catch (err) {
       if (!semTabelaDeCache(err)) throw err;
       cacheAtivo = false;
@@ -172,10 +166,8 @@ async function gerarExplicacaoPosErro({ idQuiz, idAlternativaEscolhida, usarCach
     }
   }
 
-  const r = await explicarContexto(ctx, escolhida.id, { dryRun });
-  if (r.dryRun) return { ...r, contexto: ctx };
-
-  if (cacheAtivo) {
+  const salvar = async (r) => {
+    if (!cacheAtivo) return;
     try {
       await model().salvarCache({
         ...chave,
@@ -189,7 +181,38 @@ async function gerarExplicacaoPosErro({ idQuiz, idAlternativaEscolhida, usarCach
       // Falha ao gravar o cache não pode derrubar a explicação já gerada.
       console.error('[explicacao] não foi possível salvar no cache:', err.message);
     }
+  };
+
+  if (hit) {
+    const doCache = {
+      texto: hit.texto,
+      origem: 'cache',
+      modelo: hit.modelo,
+      promptVersao: PROMPT_VERSAO,
+      usage: { inputTokens: hit.tokens_entrada, outputTokens: hit.tokens_saida },
+      imagensAnexadas: null,
+      latenciaMs: 0,
+      contexto: ctx,
+    };
+    // Explicação "provisória": gerada pelo modelo gratuito (antes de o Claude
+    // ser configurado, ou numa hora em que ele falhou). Com o Claude ativo,
+    // tenta trocá-la pela dele (o UPSERT substitui a linha); se o Claude
+    // falhar, serve a do cache — o jogador nunca fica sem explicação.
+    if (!llm.isClaudeConfigured() || llm.isClaudeModel(hit.modelo)) return doCache;
+    try {
+      const r = await explicarContexto(ctx, escolhida.id, { only: 'claude' });
+      await salvar(r);
+      return { ...r, contexto: ctx };
+    } catch (err) {
+      if (!(err instanceof llm.LlmError)) throw err;
+      return doCache;
+    }
   }
+
+  const r = await explicarContexto(ctx, escolhida.id, { dryRun });
+  if (r.dryRun) return { ...r, contexto: ctx };
+
+  await salvar(r);
   return { ...r, contexto: ctx };
 }
 

@@ -13,6 +13,8 @@ Object.assign(process.env, {
   // vazia (e não apagada): o dotenv não sobrescreve variável já definida, então
   // a chave do .env da máquina não vaza para o teste.
   LLM_API_KEY: '',
+  // idem para o Claude: aqui a cadeia deve ter só o provedor gratuito.
+  ANTHROPIC_API_KEY: '',
 });
 
 const src = (p) => path.join(__dirname, '..', 'src', p);

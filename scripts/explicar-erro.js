@@ -137,14 +137,22 @@ function imprimirResultado(r) {
   console.log(`\n(${r.texto.split(/\s+/).length} palavras · prompt ${r.promptVersao})`);
 }
 
+// O erro que chega aqui é o do ÚLTIMO provedor tentado (err.provider): com
+// Claude + gratuito configurados, os dois falharam.
 function dicaDeErro(err) {
+  const claude = err.provider === 'claude';
+  const chave = claude ? 'ANTHROPIC_API_KEY' : 'LLM_API_KEY';
+  const modelo = claude ? 'ANTHROPIC_MODEL' : 'LLM_MODEL';
+  const timeout = claude ? 'ANTHROPIC_TIMEOUT_MS' : 'LLM_TIMEOUT_MS';
   switch (err.type) {
-    case 'config': return 'Configure o LLM no .env (LLM_API_KEY, ou LLM_PROVIDER=openai + LLM_MODEL; veja .env.example) ou use --dry-run para só ver o prompt.';
-    case 'auth': return 'A chave foi recusada: confira LLM_API_KEY (sem espaços/aspas) e se a conta tem acesso à API.';
-    case 'invalid_request': return 'Requisição recusada: confira LLM_MODEL (nome do modelo) e a mensagem acima.';
+    case 'config': return 'Configure a IA no .env (ANTHROPIC_API_KEY para o Claude e/ou LLM_PROVIDER=openai + LLM_MODEL para o gratuito; veja .env.example) ou use --dry-run para só ver o prompt.';
+    case 'auth': return `A chave foi recusada: confira ${chave} (sem espaços/aspas) e se a conta tem acesso à API.`;
+    case 'invalid_request': return `Requisição recusada: confira ${modelo} (nome do modelo) e a mensagem acima.`;
     case 'rate_limit': return 'Limite de requisições atingido; aguarde um pouco e tente de novo.';
-    case 'timeout': return 'Aumente LLM_TIMEOUT_MS ou tente de novo.';
+    case 'timeout': return `Aumente ${timeout} (ou LLM_TOTAL_TIMEOUT_MS) ou tente de novo.`;
     case 'network': return 'Sem conexão com a API do LLM (rede/proxy/firewall).';
+    case 'refusal': return 'O Claude recusou este pedido (filtro de segurança); o provedor gratuito é usado se estiver configurado.';
+    case 'paused': return 'O Claude falhou há pouco e está em pausa; tente de novo em alguns segundos.';
     default: return null;
   }
 }

@@ -5,11 +5,15 @@ const assert = require('node:assert/strict');
 const path = require('path');
 
 // --- ambiente de teste (definido ANTES de carregar os módulos; dotenv não sobrescreve) ---
+// Só o Claude na cadeia (sem gratuito): estes testes cobrem o caminho do SDK.
+// A cadeia Claude → gratuito está em tests/llmCadeia.test.js.
 Object.assign(process.env, {
   DB_HOST: 'x', DB_USER: 'x', DB_PASS: 'x', DB_NAME: 'x',
   LLM_PROVIDER: 'anthropic', // fixo: não depender do .env da máquina (dotenv não sobrescreve)
-  LLM_API_KEY: 'chave-de-teste', LLM_BASE_URL: 'http://llm.test', LLM_MODEL: 'modelo-teste',
-  LLM_MAX_RETRIES: '2', LLM_TIMEOUT_MS: '500', LLM_INCLUDE_IMAGES: 'true',
+  LLM_API_KEY: '', LLM_MODEL: '', LLM_BASE_URL: '',
+  ANTHROPIC_API_KEY: 'chave-de-teste', ANTHROPIC_BASE_URL: 'http://llm.test', ANTHROPIC_MODEL: 'modelo-teste',
+  ANTHROPIC_MAX_RETRIES: '2', ANTHROPIC_TIMEOUT_MS: '2000', ANTHROPIC_EFFORT: '',
+  LLM_INCLUDE_IMAGES: 'true',
 });
 
 const src = (p) => path.join(__dirname, '..', 'src', p);
@@ -36,21 +40,21 @@ const llm = require(src('services/llmClient.js'));
 const prompts = require(src('prompts/explicacaoPosErro.js'));
 const service = require(src('services/explicacaoService.js'));
 
-// --- fetch simulado ---
+// --- fetch simulado (o SDK da Anthropic usa o fetch global; ver llmClient) ---
 let chamadas;
 function stubFetch(...respostas) {
   chamadas = [];
   let i = 0;
   globalThis.fetch = async (url, init) => {
     assert.ok(String(url).startsWith('http://llm.test/'), `chamada inesperada: ${url}`);
-    chamadas.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    const h = new Headers(init.headers);
+    chamadas.push({ url: String(url), headers: Object.fromEntries(h.entries()), body: JSON.parse(init.body) });
     const r = respostas[Math.min(i++, respostas.length - 1)];
     if (r instanceof Error) throw r;
-    return {
-      ok: r.status >= 200 && r.status < 300, status: r.status,
-      headers: { get: (h) => (r.headers || {})[h.toLowerCase()] ?? null },
-      json: async () => r.body,
-    };
+    return new Response(JSON.stringify(r.body ?? {}), {
+      status: r.status,
+      headers: { 'content-type': 'application/json', ...(r.headers || {}) },
+    });
   };
 }
 const ok = (text, extra = {}) => ({
@@ -58,7 +62,9 @@ const ok = (text, extra = {}) => ({
   body: { model: 'modelo-teste', content: [{ type: 'text', text }], stop_reason: 'end_turn',
           usage: { input_tokens: 100, output_tokens: 40 }, ...extra },
 });
-const RETRY_RAPIDO = { 'retry-after': '0.001' }; // 1 ms: não deixa o teste lento
+const RETRY_RAPIDO = { 'retry-after-ms': '1' }; // 1 ms: não deixa o teste lento
+
+test.beforeEach(() => llm._resetEstado()); // zera a "pausa" do Claude entre testes
 
 function novoCenario(over = {}) {
   FAKE = {
@@ -74,19 +80,38 @@ function novoCenario(over = {}) {
 }
 
 // ===================== llmClient =====================
-test('llmClient: envia headers/corpo corretos e devolve texto + uso', async () => {
+test('llmClient (Claude): envia headers/corpo corretos e devolve texto + uso', async () => {
   stubFetch(ok('Olá'));
-  const r = await llm.complete({ system: 'S', content: 'U' });
+  const r = await llm.complete({ system: 'S', content: 'U', temperature: 0.2 });
   assert.equal(r.text, 'Olá');
+  assert.equal(r.provider, 'claude');
   assert.deepEqual(r.usage, { inputTokens: 100, outputTokens: 40 });
   const c = chamadas[0];
-  assert.equal(c.url, 'http://llm.test/v1/messages');
-  assert.equal(c.headers['x-api-key'], 'chave-de-teste');
-  assert.equal(c.headers['anthropic-version'], '2023-06-01');
+  assert.ok(c.url.startsWith('http://llm.test/v1/messages'), c.url);
+  // O SDK 1.x envia a chave como Bearer (no lugar do antigo x-api-key).
+  assert.equal(c.headers.authorization, 'Bearer chave-de-teste');
+  assert.ok(c.headers['anthropic-version']);
+  assert.match(c.headers['anthropic-beta'], /server-side-fallback-2026-07-01/);
   assert.equal(c.body.model, 'modelo-teste');
   assert.equal(c.body.system, 'S');
+  assert.equal(c.body.max_tokens, 16000);
+  assert.deepEqual(c.body.output_config, { effort: 'medium' });
+  assert.equal(c.body.fallbacks, 'default');
   assert.deepEqual(c.body.messages, [{ role: 'user', content: 'U' }]);
+  // temperatura não vai para o Claude (modelos atuais recusam)
   assert.equal('temperature' in c.body, false);
+  assert.equal('betas' in c.body, false); // beta vai no header, não no corpo
+});
+
+test('llmClient (Claude): recusa (stop_reason "refusal") vira erro "refusal"', async () => {
+  stubFetch(ok('', { stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'bio' }, content: [] }));
+  await assert.rejects(llm.complete({ system: 'S', content: 'U' }), (e) => e.type === 'refusal' && /bio/.test(e.message));
+});
+
+test('llmClient (Claude): ignora blocos de raciocínio e junta só o texto', async () => {
+  stubFetch(ok('', { content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'text', text: 'Resposta.' }] }));
+  const r = await llm.complete({ system: 'S', content: 'U' });
+  assert.equal(r.text, 'Resposta.');
 });
 
 test('llmClient: repete em 529/429 e depois funciona', async () => {
@@ -94,7 +119,7 @@ test('llmClient: repete em 529/429 e depois funciona', async () => {
             { status: 429, headers: RETRY_RAPIDO, body: {} }, ok('ok'));
   const r = await llm.complete({ system: 'S', content: 'U' });
   assert.equal(r.text, 'ok');
-  assert.equal(r.attempts, 3);
+  assert.equal(chamadas.length, 3); // retentativas do SDK (Claude sozinho: até 2)
 });
 
 test('llmClient: 401 não é repetido e vira erro "auth" sem vazar a chave', async () => {
@@ -114,8 +139,15 @@ test('llmClient: esgota as tentativas em erro de servidor', async () => {
 });
 
 test('llmClient: falha de rede vira erro "network"', async () => {
-  stubFetch(Object.assign(new TypeError('fetch failed'), {}));
-  await assert.rejects(llm.complete({ system: 'S', content: 'U' }), (e) => e.type === 'network');
+  const env = require(src('config/env.js'));
+  const antes = env.claude.maxRetries;
+  env.claude.maxRetries = 0; // sem o backoff do SDK (deixaria o teste lento)
+  try {
+    stubFetch(Object.assign(new TypeError('fetch failed'), {}));
+    await assert.rejects(llm.complete({ system: 'S', content: 'U' }), (e) => e.type === 'network');
+  } finally {
+    env.claude.maxRetries = antes;
+  }
 });
 
 test('llmClient: resposta sem texto → erro "empty"', async () => {
@@ -208,14 +240,38 @@ test('serviço: cache miss → chama o LLM, higieniza e salva no cache', async (
   assert.match(chamadas[0].body.messages[0].content.at(-1).text, /<gabarito alternativa="A">15<\/gabarito>/);
 });
 
-test('serviço: cache hit (mesmo hash) não chama o LLM', async () => {
+const hashAtual = () => service.hashContexto({ quiz: { ...FAKE.quiz, files: [] }, alternativas: FAKE.alternativas, explicacaoReferencia: FAKE.feedback });
+
+test('serviço: cache hit gerado pelo Claude não chama o LLM', async () => {
   novoCenario();
-  const ctx = { quiz: { ...FAKE.quiz, files: [] }, alternativas: FAKE.alternativas, explicacaoReferencia: FAKE.feedback };
-  FAKE.cache = { texto: 'do cache', hash_contexto: service.hashContexto(ctx), modelo: 'm', tokens_entrada: 1, tokens_saida: 2 };
+  FAKE.cache = { texto: 'do cache', hash_contexto: hashAtual(), modelo: 'claude-opus-5-5', tokens_entrada: 1, tokens_saida: 2 };
   stubFetch(ok('NÃO DEVERIA CHAMAR'));
   const r = await service.gerarExplicacaoPosErro({ idQuiz: 7, idAlternativaEscolhida: 3 });
   assert.equal(r.origem, 'cache'); assert.equal(r.texto, 'do cache');
   assert.equal(chamadas.length, 0);
+});
+
+test('serviço: cache do modelo gratuito é trocado pela versão do Claude', async () => {
+  novoCenario();
+  FAKE.cache = { texto: 'do gemini', hash_contexto: hashAtual(), modelo: 'gemini-3.5-flash-lite' };
+  stubFetch(ok('versão do Claude', { model: 'claude-opus-5-5' }));
+  const r = await service.gerarExplicacaoPosErro({ idQuiz: 7, idAlternativaEscolhida: 3 });
+  assert.equal(r.origem, 'llm'); assert.equal(r.texto, 'versão do Claude');
+  assert.equal(FAKE.salvos.length, 1);
+  assert.equal(FAKE.salvos[0].modelo, 'claude-opus-5-5'); // UPSERT substitui a do gratuito
+});
+
+test('serviço: se o Claude falha na troca, serve o cache do gratuito', async () => {
+  novoCenario();
+  FAKE.cache = { texto: 'do gemini', hash_contexto: hashAtual(), modelo: 'gemini-3.5-flash-lite' };
+  stubFetch({ status: 401, body: { error: { message: 'invalid key' } } });
+  const r = await service.gerarExplicacaoPosErro({ idQuiz: 7, idAlternativaEscolhida: 3 });
+  assert.equal(r.origem, 'cache'); assert.equal(r.texto, 'do gemini');
+  assert.equal(FAKE.salvos.length, 0);
+  // com o Claude em pausa (chave recusada), a próxima troca nem tenta
+  const antes = chamadas.length;
+  await service.gerarExplicacaoPosErro({ idQuiz: 7, idAlternativaEscolhida: 3 });
+  assert.equal(chamadas.length, antes);
 });
 
 test('serviço: cache com hash antigo (questão corrigida) é regenerado', async () => {

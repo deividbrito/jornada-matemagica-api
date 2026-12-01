@@ -8,6 +8,8 @@ Object.assign(process.env, {
   DB_HOST: 'x', DB_USER: 'x', DB_PASS: 'x', DB_NAME: 'x',
   LLM_PROVIDER: 'anthropic', // fixo: não depender do .env da máquina (dotenv não sobrescreve)
   LLM_API_KEY: 'chave-de-teste', LLM_BASE_URL: 'http://llm.test', LLM_MODEL: 'modelo-teste',
+  // vazias: a chave/modelo do Claude no .env da máquina não entram no teste
+  ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL: '', ANTHROPIC_BASE_URL: '',
 });
 
 const src = (p) => path.join(__dirname, '..', 'src', p);
@@ -67,9 +69,11 @@ test('erros de validação do serviço (400/404) seguem para o errorHandler', as
   assert.equal(res.body, undefined);
 });
 
-test('sem LLM_API_KEY responde 503 e nem chama o serviço', async () => {
-  const chave = env.llm.apiKey;
-  env.llm.apiKey = null;
+test('sem nenhum provedor de IA responde 503 e nem chama o serviço', async () => {
+  // Neste arquivo só o Claude está configurado (LLM_PROVIDER=anthropic):
+  // sem a chave dele, a cadeia fica vazia.
+  const chave = env.claude.apiKey;
+  env.claude.apiKey = null;
   let chamou = false;
   gerar = async () => { chamou = true; };
   try {
@@ -77,6 +81,6 @@ test('sem LLM_API_KEY responde 503 e nem chama o serviço', async () => {
     assert.equal(res.statusCode, 503);
     assert.equal(chamou, false);
   } finally {
-    env.llm.apiKey = chave;
+    env.claude.apiKey = chave;
   }
 });
