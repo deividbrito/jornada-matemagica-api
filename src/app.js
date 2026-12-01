@@ -9,7 +9,9 @@ const helmet = require('helmet');
 const env = require('./config/env');
 const requestLogger = require('./middlewares/requestLogger');
 const {
+  identifyClient,
   authLoginLimiter,
+  authLoginIpLimiter,
   registerLimiter,
   quizRandomLimiter,
   explicacaoLimiter,
@@ -48,8 +50,10 @@ app.use(requestLogger);
 // Health check (público, fora do rate limiter geral)
 app.get('/health', (_req, res) => res.json({ status: 'ok', uptime: process.uptime() }));
 
-// Rate limiters específicos antes do geral
-app.use('/api/auth/login', authLoginLimiter);
+// Rate limiters específicos antes do geral. identifyClient define a chave
+// (id do jogador se houver token válido, senão IP).
+app.use('/api', identifyClient);
+app.use('/api/auth/login', authLoginIpLimiter, authLoginLimiter);
 app.use('/api/jogadores', (req, res, next) => {
   if (req.method === 'POST') return registerLimiter(req, res, next);
   return next();

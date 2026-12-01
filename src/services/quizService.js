@@ -5,6 +5,18 @@
 
 const quizModel = require('../models/quizModel');
 
+// Fisher-Yates: toda ordem é igualmente provável. O antigo
+// `sort(() => Math.random() - 0.5)` é viciado (a alternativa correta
+// tendia a ficar perto da posição em que foi cadastrada).
+function _shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 async function _fetchPoolIds(filters) {
   const [rows] = await quizModel.getPoolIds(filters);
   return rows;
@@ -43,7 +55,7 @@ async function getRandom({ idAssunto, dificuldade, campanha, area, fiftyFifty })
   if (!quizRows.length) return null; // desativada entre o sorteio e a leitura
   const quiz = quizRows[0];
   const [alternativas] = await quizModel.getAlternativesByQuizId(quiz.id);
-  const embaralhadas = alternativas.slice().sort(() => Math.random() - 0.5);
+  const embaralhadas = _shuffle(alternativas);
 
   // Coluna `files` pode vir como string (LONGTEXT) ou JSON (mysql2 já parsea).
   let files = quiz.files;
@@ -54,13 +66,11 @@ async function getRandom({ idAssunto, dificuldade, campanha, area, fiftyFifty })
   // Buff 50/50: marca 2 alternativas erradas como ocultas.
   const hiddenIds = new Set();
   if (fiftyFifty) {
-    const wrongIds = embaralhadas
-      .filter((alt) => !(alt.eh_correta == 1 || alt.eh_correta === true))
-      .map((alt) => alt.id);
-    for (let i = wrongIds.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [wrongIds[i], wrongIds[j]] = [wrongIds[j], wrongIds[i]];
-    }
+    const wrongIds = _shuffle(
+      embaralhadas
+        .filter((alt) => !(alt.eh_correta == 1 || alt.eh_correta === true))
+        .map((alt) => alt.id)
+    );
     wrongIds.slice(0, 2).forEach((id) => hiddenIds.add(id));
   }
 

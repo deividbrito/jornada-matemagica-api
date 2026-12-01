@@ -1,3 +1,14 @@
+-- ============================================================
+-- LEGADO — NÃO USE PARA CRIAR OU ATUALIZAR O BANCO.
+--
+-- O schema oficial são as migrations em migrations/ (npm run migrate),
+-- que já divergem deste arquivo (ex.: jogador.email VARCHAR(120)).
+-- ATENÇÃO: este script faz DROP TABLE e apagaria os dados.
+--
+-- Mantido só como fonte dos quizzes originais, lida por
+-- scripts/build-seed-quizzes.js (que gerou a migration 008).
+-- ============================================================
+
 USE jornada_matemagica;
 
 -- jogador

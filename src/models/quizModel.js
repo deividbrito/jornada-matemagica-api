@@ -46,6 +46,11 @@ exports.getPlayableById = (id) =>
     [id]
   );
 
+// Só a dificuldade (cálculo de XP em /historico/responder) — evita carregar
+// enunciado e alternativas como getById faz.
+exports.getDificuldadeById = (id) =>
+  db.query('SELECT dificuldade FROM quiz WHERE id = ?', [id]);
+
 exports.getById = async (id) => {
   const [quizRows] = await db.query(
     'SELECT id, id_assunto, pergunta, dificuldade, campanha, files FROM quiz WHERE id = ?',

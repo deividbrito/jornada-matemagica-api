@@ -1,12 +1,18 @@
+// src/config/db.js
+// Pool MySQL compartilhado. As credenciais vêm de config/env (já validadas
+// na partida), não de uma segunda leitura do .env.
+
 const mysql = require('mysql2');
-const dotenv = require('dotenv');
-dotenv.config();
+const env = require('./env');
 
 const pool = mysql.createPool({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASS,
-  database: process.env.DB_NAME,
+  ...env.db,
+  waitForConnections: true,
+  connectionLimit: 10,
+  // Mantém as conexões ociosas vivas: sem isso, o proxy/NAT pode derrubá-las
+  // em silêncio e a 1ª query depois de um tempo parado falha com ECONNRESET.
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
 });
 
 pool.getConnection((err, connection) => {

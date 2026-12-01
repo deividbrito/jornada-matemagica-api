@@ -15,18 +15,22 @@ exports.submitAnswer = async (req, res, next) => {
   try {
     const { id_quiz, id_alternativa_escolhida, tempo_resposta_ms } = req.body;
 
-    const resultAlt = await historicoModel.checkAlternative(id_alternativa_escolhida);
-    const alternativa = Array.isArray(resultAlt)
-      ? (Array.isArray(resultAlt[0]) ? resultAlt[0][0] : resultAlt[0])
-      : resultAlt;
+    const alternativa = await historicoModel.checkAlternative(id_alternativa_escolhida, id_quiz);
 
     if (!alternativa) {
-      return res.status(404).json({ error: 'Alternativa não encontrada.' });
+      return res.status(404).json({ error: 'Alternativa não encontrada para esta questão.' });
     }
 
     const foiCorreta = (alternativa.eh_correta == 1 || alternativa.eh_correta === true);
     const idSessao = req.user ? req.user.sid : null;
     const idJogador = req.user ? req.user.sub : null;
+
+    // XP só no primeiro acerto da questão em 24h. Consultado ANTES de gravar
+    // a resposta atual, senão ela mesma contaria como "acerto recente".
+    let jaAcertouHoje = false;
+    if (foiCorreta && idSessao) {
+      jaAcertouHoje = await historicoModel.hasRecentCorrect(idSessao, id_quiz);
+    }
 
     if (idSessao) {
       await historicoModel.saveResponse({
@@ -40,10 +44,9 @@ exports.submitAnswer = async (req, res, next) => {
 
     // Busca dificuldade do quiz pra calcular XP corretamente.
     let dificuldade = null;
-    if (foiCorreta && idJogador) {
-      const [quizRows] = await quizModel.getById(id_quiz);
-      const quiz = quizRows && quizRows[0];
-      if (quiz) dificuldade = quiz.dificuldade;
+    if (foiCorreta && idJogador && !jaAcertouHoje) {
+      const [quizRows] = await quizModel.getDificuldadeById(id_quiz);
+      if (quizRows.length) dificuldade = quizRows[0].dificuldade;
     }
 
     // A explicação no banco (feedback.explicacao) é pedagógica e serve
@@ -60,9 +63,10 @@ exports.submitAnswer = async (req, res, next) => {
             ? 'Correto!'
             : 'Resposta incorreta. Revise o conteúdo e tente novamente.');
 
-    // Concede XP apenas para jogador autenticado e resposta correta.
+    // Concede XP apenas para jogador autenticado e resposta correta
+    // (e não repetida nas últimas 24h — ver jaAcertouHoje).
     let xpInfo = null;
-    if (foiCorreta && idJogador && dificuldade) {
+    if (foiCorreta && idJogador && dificuldade && !jaAcertouHoje) {
       try {
         xpInfo = await xpService.awardForCorrectAnswer(idJogador, {
           dificuldade,
