@@ -35,6 +35,7 @@ require('dotenv').config();
 const BASE = 'https://api.enem.dev/v1';
 const AREAS = ['linguagens', 'ciencias-humanas', 'ciencias-natureza', 'matematica'];
 const MIN_INTERVAL_MS = 1100; // limite da API: 1 req/s em endpoints sem cache
+const IMAGEM_AUSENTE = 'enem.dev/broken-image.svg';
 
 // ---------- util ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -94,6 +95,9 @@ function transformQuestion(q) {
   if (!q.discipline) return { skip: 'sem disciplina' };
   if (corretas.length !== 1) return { skip: `gabarito inválido (${corretas.length} corretas)` };
   if (alternatives.length < 2) return { skip: 'menos de 2 alternativas' };
+  // O enem.dev marca figuras perdidas com broken-image.svg. Sem a figura a
+  // questão fica incompleta (ver migration 013), então não entra no jogo.
+  if (JSON.stringify(q).includes(IMAGEM_AUSENTE)) return { skip: 'imagem ausente na origem (broken-image.svg)' };
 
   const contexto = String(q.context || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim();
   const intro = String(q.alternativesIntroduction || '').trim();
